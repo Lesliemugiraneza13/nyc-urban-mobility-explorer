@@ -1,0 +1,13 @@
+reason,records,description
+missing_value,0,A required field is empty
+duplicate_id,0,The same trip id appears more than once
+duplicate_trip,5,"Same vendor, pickup time, dropoff time and pickup point as an earlier trip"
+bad_datetime,0,A timestamp or number cannot be read
+dropoff_before_pickup,0,The dropoff time is before the pickup time
+duration_mismatch,0,trip_duration differs from dropoff minus pickup by more than 60 seconds
+invalid_passengers,65,"Passenger count is 0, above 6, or not a number"
+outside_nyc,893,Pickup or dropoff coordinates are outside the New York City area
+too_short,8414,Trip lasted under 60 seconds
+too_long,2056,Trip lasted over 6 hours
+no_movement,6146,Pickup and dropoff are less than 50 metres apart
+impossible_speed,33,Average speed above 100 km/h
