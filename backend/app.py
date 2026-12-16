@@ -22,8 +22,10 @@
 #   passengers              1 to 6
 #   vendor                  1 or 2
 
+import gzip
 import os
 import sqlite3
+import threading
 
 from flask import Flask, jsonify, request, send_from_directory
 
@@ -46,22 +48,42 @@ WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", 
 # Helpers
 # ---------------------------------------------------------------
 
-# The two algorithm endpoints read every matching trip, so their answers are kept
-# here and reused when the same filters are asked for again
+# ---- Speed 1: remember answers ----
+# The data never changes while the app runs, so every API answer is kept here,
+# keyed by its full URL (endpoint + filters). Asking again is instant.
 CACHE = {}
+CACHE_LIMIT = 500          # oldest answers are dropped after this many
+cache_lock = threading.Lock()
 
 
-def cache_key(name):
-    return name + "?" + request.query_string.decode()
+# ---- Speed 2: one reusable, tuned connection per worker thread ----
+local = threading.local()
+
+
+def get_db():
+    """Open the database once per thread and keep it open."""
+    if not hasattr(local, "db"):
+        db = sqlite3.connect(DB_FILE, check_same_thread=False)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA query_only = ON")          # the API only reads
+        db.execute("PRAGMA cache_size = -64000")      # 64 MB of page cache
+        db.execute("PRAGMA mmap_size = 268435456")    # read the file through memory (256 MB)
+        db.execute("PRAGMA temp_store = MEMORY")      # GROUP BY work stays in memory
+        local.db = db
+    return local.db
 
 
 def query(sql, params=()):
     """Run a SELECT and return a list of dictionaries."""
-    db = sqlite3.connect(DB_FILE)
-    db.row_factory = sqlite3.Row
-    rows = db.execute(sql, params).fetchall()
-    db.close()
+    rows = get_db().execute(sql, params).fetchall()
     return [dict(row) for row in rows]
+
+
+def raw_rows(sql, params=()):
+    """Run a SELECT and return plain tuples (faster for the algorithms)."""
+    cursor = get_db().execute(sql, params)
+    rows = cursor.fetchall()
+    return [tuple(row) for row in rows]
 
 
 def number(name, kind=float):
@@ -125,6 +147,44 @@ def build_filters():
 
 
 # ---------------------------------------------------------------
+# Speed 3: answer from the cache, and compress big answers
+# ---------------------------------------------------------------
+
+@app.before_request
+def answer_from_cache():
+    if request.path.startswith("/api/"):
+        with cache_lock:
+            saved = CACHE.get(request.full_path)
+        if saved is not None:
+            response = app.response_class(saved, mimetype="application/json")
+            response.headers["X-Cache"] = "HIT"
+            return response
+    return None
+
+
+@app.after_request
+def save_and_compress(response):
+    if request.path.startswith("/api/") and response.status_code == 200 \
+            and response.headers.get("X-Cache") != "HIT":
+        body = response.get_data()
+        with cache_lock:
+            CACHE[request.full_path] = body
+            if len(CACHE) > CACHE_LIMIT:
+                CACHE.pop(next(iter(CACHE)))      # drop the oldest answer
+
+    # gzip JSON bigger than 1 KB when the browser accepts it (the map is 157 KB)
+    if response.mimetype == "application/json" \
+            and "gzip" in request.headers.get("Accept-Encoding", "") \
+            and not response.direct_passthrough:
+        body = response.get_data()
+        if len(body) > 1024:
+            response.set_data(gzip.compress(body, compresslevel=5))
+            response.headers["Content-Encoding"] = "gzip"
+            response.headers["Vary"] = "Accept-Encoding"
+    return response
+
+
+# ---------------------------------------------------------------
 # Frontend: serve the dashboard files
 # ---------------------------------------------------------------
 
@@ -147,12 +207,15 @@ def options():
     """Everything the filter drop-downs need."""
     zones = query("SELECT zone_id, zone_name, is_airport FROM zones ORDER BY zone_id")
     vendors = query("SELECT vendor_id, vendor_name FROM vendors ORDER BY vendor_id")
-    dates = query("SELECT MIN(pickup_datetime) AS first, MAX(pickup_datetime) AS last FROM trips")[0]
+    # MIN and MAX in two separate queries: each one uses the index and is instant,
+    # while asking for both in one query makes SQLite read the whole table
+    first = query("SELECT MIN(pickup_datetime) AS d FROM trips")[0]["d"]
+    last = query("SELECT MAX(pickup_datetime) AS d FROM trips")[0]["d"]
     return jsonify({
         "zones": zones,
         "vendors": vendors,
-        "first_date": dates["first"][:10],
-        "last_date": dates["last"][:10],
+        "first_date": first[:10],
+        "last_date": last[:10],
         "weekdays": WEEKDAYS,
     })
 
@@ -251,38 +314,28 @@ def chart_heatmap():
 @app.route("/api/rankings/routes")
 def ranking_routes():
     """The busiest routes between areas, ranked by Deborah's route_ranking algorithm."""
-    key = cache_key("routes")
-    if key not in CACHE:
-        where, params = build_filters()
-        zone_names = {z["zone_id"]: z["zone_name"] for z in query("SELECT zone_id, zone_name FROM zones")}
-        db = sqlite3.connect(DB_FILE)
-        rows = db.execute(f"""
-            SELECT t.pickup_zone_id, t.dropoff_zone_id, t.trip_duration_s, t.distance_km, t.speed_kmh
-            FROM trips t {where}
-        """, params).fetchall()
-        db.close()
-        trips = [(zone_names[r[0]], zone_names[r[1]], r[2], r[3], r[4]) for r in rows]
-        CACHE[key] = rank_routes(trips, limit=12)
-    return jsonify(CACHE[key])
+    where, params = build_filters()
+    zone_names = {z["zone_id"]: z["zone_name"] for z in query("SELECT zone_id, zone_name FROM zones")}
+    rows = raw_rows(f"""
+        SELECT t.pickup_zone_id, t.dropoff_zone_id, t.trip_duration_s, t.distance_km, t.speed_kmh
+        FROM trips t {where}
+    """, params)
+    trips = [(zone_names[r[0]], zone_names[r[1]], r[2], r[3], r[4]) for r in rows]
+    return jsonify(rank_routes(trips, limit=12))
 
 
 @app.route("/api/outliers/speed")
 def outliers_speed():
     """Trips with an unusual speed, found by Deborah's speed_outliers algorithm (IQR)."""
-    key = cache_key("outliers")
-    if key not in CACHE:
-        where, params = build_filters()
-        db = sqlite3.connect(DB_FILE)
-        rows = db.execute(f"""
-            SELECT t.trip_id, t.speed_kmh, t.pickup_datetime, pz.zone_name, dz.zone_name
-            FROM trips t
-            JOIN zones pz ON pz.zone_id = t.pickup_zone_id
-            JOIN zones dz ON dz.zone_id = t.dropoff_zone_id
-            {where}
-        """, params).fetchall()
-        db.close()
-        CACHE[key] = find_speed_outliers(rows, limit=10)
-    return jsonify(CACHE[key])
+    where, params = build_filters()
+    rows = raw_rows(f"""
+        SELECT t.trip_id, t.speed_kmh, t.pickup_datetime, pz.zone_name, dz.zone_name
+        FROM trips t
+        JOIN zones pz ON pz.zone_id = t.pickup_zone_id
+        JOIN zones dz ON dz.zone_id = t.dropoff_zone_id
+        {where}
+    """, params)
+    return jsonify(find_speed_outliers(rows, limit=10))
 
 
 @app.route("/api/charts/zones")
@@ -350,10 +403,37 @@ def not_found(error):
     return jsonify({"error": "Not found"}), 404
 
 
+# ---------------------------------------------------------------
+# Speed 4: prepare the default dashboard while the server starts
+# ---------------------------------------------------------------
+WARM_UP = [
+    "/api/options", "/api/summary", "/api/charts/hourly", "/api/charts/heatmap",
+    "/api/charts/map", "/api/charts/distance", "/api/charts/zones",
+    "/api/rankings/routes", "/api/cleaning",
+    "/api/trips?sort=pickup_datetime&order=desc&page=1&limit=25",
+    "/api/outliers/speed",
+]
+
+
+def warm_up():
+    client = app.test_client()
+    for url in WARM_UP:
+        client.get(url)
+    print("Dashboard data is ready.")
+
+
 if __name__ == "__main__":
     if not os.path.exists(DB_FILE):
         print("Database not found. Run these first:")
         print("    python pipeline/clean_data.py")
         print("    python database/load_data.py")
     else:
-        app.run(host="127.0.0.1", port=5000, debug=False, threaded=True)
+        threading.Thread(target=warm_up, daemon=True).start()
+        print("Open http://127.0.0.1:5000 in your browser (press Ctrl + C to stop)")
+        # ---- Speed 5: Waitress, a real server that handles many requests at once ----
+        try:
+            from waitress import serve
+            serve(app, host="127.0.0.1", port=5000, threads=8)
+        except ImportError:
+            print("Waitress is not installed, using the Flask test server instead.")
+            app.run(host="127.0.0.1", port=5000, debug=False, threaded=True)

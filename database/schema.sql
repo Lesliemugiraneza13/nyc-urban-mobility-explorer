@@ -74,8 +74,11 @@ CREATE TABLE cleaning_log (
 -- Indexes: one for each column the dashboard filters or sorts on
 -- ---------------------------------------------------------------
 CREATE INDEX idx_trips_pickup_datetime ON trips (pickup_datetime);
-CREATE INDEX idx_trips_pickup_hour     ON trips (pickup_hour);
-CREATE INDEX idx_trips_weekday_hour    ON trips (pickup_weekday, pickup_hour);
+-- Covering indexes: they hold every column the charts need, so the hourly chart,
+-- heatmap and map are answered from the index without reading the whole table
+CREATE INDEX idx_trips_pickup_hour     ON trips (pickup_hour, speed_kmh, trip_duration_s);
+CREATE INDEX idx_trips_weekday_hour    ON trips (pickup_weekday, pickup_hour, speed_kmh, trip_duration_s);
+CREATE INDEX idx_trips_pickup_point    ON trips (pickup_longitude, pickup_latitude);
 CREATE INDEX idx_trips_pickup_zone     ON trips (pickup_zone_id);
 CREATE INDEX idx_trips_dropoff_zone    ON trips (dropoff_zone_id);
 CREATE INDEX idx_trips_distance        ON trips (distance_km);

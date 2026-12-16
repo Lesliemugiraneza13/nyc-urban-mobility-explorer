@@ -50,11 +50,13 @@ CREATE INDEX idx_trips_duration        ON trips (trip_duration_s);
 
 CREATE INDEX idx_trips_pickup_datetime ON trips (pickup_datetime);
 
-CREATE INDEX idx_trips_pickup_hour     ON trips (pickup_hour);
+CREATE INDEX idx_trips_pickup_hour     ON trips (pickup_hour, speed_kmh, trip_duration_s);
+
+CREATE INDEX idx_trips_pickup_point    ON trips (pickup_longitude, pickup_latitude);
 
 CREATE INDEX idx_trips_pickup_zone     ON trips (pickup_zone_id);
 
 CREATE INDEX idx_trips_vendor          ON trips (vendor_id);
 
-CREATE INDEX idx_trips_weekday_hour    ON trips (pickup_weekday, pickup_hour);
+CREATE INDEX idx_trips_weekday_hour    ON trips (pickup_weekday, pickup_hour, speed_kmh, trip_duration_s);
 
