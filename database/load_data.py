@@ -27,7 +27,7 @@ CLEAN_FILE = os.path.join(BASE_DIR, "data", "processed", "cleaned_trips.csv")
 SUMMARY_FILE = os.path.join(BASE_DIR, "data", "processed", "cleaning_summary.csv")
 DB_FILE = os.path.join(BASE_DIR, "database", "mobility.db")
 SCHEMA_FILE = os.path.join(BASE_DIR, "database", "schema.sql")
-BATCH_SIZE = 10000
+BATCH_SIZE = 50000
 
 VENDORS = [
     (1, "Creative Mobile Technologies"),
@@ -87,11 +87,30 @@ def main():
         return
 
     # 1. Fresh database
-    if os.path.exists(DB_FILE):
-        os.remove(DB_FILE)
+    for old in (DB_FILE, DB_FILE + "-journal"):
+        if os.path.exists(old):
+            os.remove(old)
     db = sqlite3.connect(DB_FILE)
+
+    # Fast loading: the file is rebuilt from scratch every time, so SQLite can skip
+    # its crash-safety journal and write in big blocks
+    db.execute("PRAGMA journal_mode = OFF")
+    db.execute("PRAGMA synchronous = OFF")
+    db.execute("PRAGMA cache_size = -200000")
+    db.execute("PRAGMA temp_store = MEMORY")
+
+    # Tables first, indexes after the data is in: building an index once at the end
+    # is much faster than updating 10 indexes for every single row
     with open(SCHEMA_FILE, encoding="utf-8") as f:
-        db.executescript(f.read())
+        schema = f.read()
+    statements = [s.strip() for s in schema.split(";") if s.strip()]
+    index_statements = []
+    for statement in statements:
+        lines = [line for line in statement.splitlines() if not line.strip().startswith("--")]
+        if " ".join(lines).strip().upper().startswith("CREATE INDEX"):
+            index_statements.append(statement)
+        else:
+            db.execute(statement)
     db.execute("PRAGMA foreign_keys = ON")
 
     # 2. Lookup tables
@@ -107,7 +126,8 @@ def main():
     batch = []
     with open(clean_file, encoding="utf-8", newline="") as f:
         reader = csv.DictReader(f)
-        missing = [c for c in COLUMNS if c not in reader.fieldnames]
+        headers = reader.fieldnames or []
+        missing = [c for c in COLUMNS if c not in headers]
         if missing:
             print("The cleaned file is missing these columns:", ", ".join(missing))
             db.close()
@@ -140,6 +160,12 @@ def main():
         db.commit()
     else:
         print("No cleaning summary found, so the cleaning_log table is left empty.")
+
+    # Build the indexes now that every row is in
+    print("Building indexes...")
+    for statement in index_statements:
+        db.execute(statement)
+    db.commit()
 
     # Help SQLite choose the right index for each query
     db.execute("ANALYZE")
