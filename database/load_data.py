@@ -5,7 +5,8 @@
 #   1. Create a fresh database from schema.sql
 #   2. Insert the two lookup tables (vendors and zones)
 #   3. Read the cleaned CSV and insert the trips in batches
-#   4. Check that the number of rows in the table matches the file
+#   4. Load the cleaning summary (rows removed per rule) into cleaning_log
+#   5. Check that the number of rows in the table matches the file
 #
 # Run from the project root:
 #   python database/load_data.py
@@ -23,6 +24,7 @@ import time
 # ---------------------------------------------------------------
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLEAN_FILE = os.path.join(BASE_DIR, "data", "processed", "cleaned_trips.csv")
+SUMMARY_FILE = os.path.join(BASE_DIR, "data", "processed", "cleaning_summary.csv")
 DB_FILE = os.path.join(BASE_DIR, "database", "mobility.db")
 SCHEMA_FILE = os.path.join(BASE_DIR, "database", "schema.sql")
 BATCH_SIZE = 10000
@@ -129,11 +131,21 @@ def main():
         db.executemany(sql, batch)
     db.commit()
 
+    # 4. Cleaning summary, written by pipeline/clean_data.py
+    if os.path.exists(SUMMARY_FILE):
+        with open(SUMMARY_FILE, encoding="utf-8", newline="") as f:
+            for row in csv.DictReader(f):
+                db.execute("INSERT INTO cleaning_log VALUES (?, ?, ?)",
+                           (row["reason"], int(row["records"]), row["description"]))
+        db.commit()
+    else:
+        print("No cleaning summary found, so the cleaning_log table is left empty.")
+
     # Help SQLite choose the right index for each query
     db.execute("ANALYZE")
     db.commit()
 
-    # 4. Check the row count
+    # 5. Check the row count
     rows_in_table = db.execute("SELECT COUNT(*) FROM trips").fetchone()[0]
     db.close()
 

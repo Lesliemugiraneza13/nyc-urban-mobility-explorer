@@ -1,2 +1,21 @@
+# Raw dataset (too big for GitHub; each person keeps train.csv in data/raw/ on their own computer)
+data/raw/train.csv
 
+# Cleaned trips file (about 200 MB, rebuilt by pipeline/clean_data.py)
+data/processed/cleaned_trips.csv
+
+# Database (about 400 MB, rebuilt by database/load_data.py)
 database/mobility.db
+database/*.db-journal
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

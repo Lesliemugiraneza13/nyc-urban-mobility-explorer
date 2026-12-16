@@ -1,4 +1,4 @@
--- Sample dump: schema, vendors, zones and the first 2,000 trips.
+-- Sample dump: schema, vendors, zones, the cleaning log and the first 2,000 trips.
 -- Load with: sqlite3 sample.db < database/dump/sample_data.sql
 
 BEGIN TRANSACTION;
@@ -7,6 +7,18 @@ CREATE TABLE cleaning_log (
     records       INTEGER NOT NULL,
     description   TEXT NOT NULL
 );
+INSERT INTO "cleaning_log" VALUES('missing_value',0,'A required field is empty');
+INSERT INTO "cleaning_log" VALUES('duplicate_id',0,'The same trip id appears more than once');
+INSERT INTO "cleaning_log" VALUES('duplicate_trip',5,'Same vendor, pickup time, dropoff time and pickup point as an earlier trip');
+INSERT INTO "cleaning_log" VALUES('bad_datetime',0,'A timestamp or number cannot be read');
+INSERT INTO "cleaning_log" VALUES('dropoff_before_pickup',0,'The dropoff time is before the pickup time');
+INSERT INTO "cleaning_log" VALUES('duration_mismatch',0,'trip_duration differs from dropoff minus pickup by more than 60 seconds');
+INSERT INTO "cleaning_log" VALUES('invalid_passengers',65,'Passenger count is 0, above 6, or not a number');
+INSERT INTO "cleaning_log" VALUES('outside_nyc',893,'Pickup or dropoff coordinates are outside the New York City area');
+INSERT INTO "cleaning_log" VALUES('too_short',8414,'Trip lasted under 60 seconds');
+INSERT INTO "cleaning_log" VALUES('too_long',2056,'Trip lasted over 6 hours');
+INSERT INTO "cleaning_log" VALUES('no_movement',6146,'Pickup and dropoff are less than 50 metres apart');
+INSERT INTO "cleaning_log" VALUES('impossible_speed',33,'Average speed above 100 km/h');
 CREATE TABLE trips (
     trip_id            TEXT PRIMARY KEY,                       -- e.g. id2875421
     vendor_id          INTEGER NOT NULL REFERENCES vendors (vendor_id),
