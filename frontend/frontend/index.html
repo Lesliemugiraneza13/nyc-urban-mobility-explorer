@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Urban Mobility Data Explorer</title>
+  <!-- Pick the saved theme before the page draws, so it does not flash -->
+  <script>
+    (function () {
+      var theme = null;
+      try { theme = localStorage.getItem("theme"); } catch (e) {}
+      if (!theme) theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      document.documentElement.dataset.theme = theme;
+    })();
+  </script>
+  <link rel="stylesheet" href="style.css">
+  <script src="vendor/chart.umd.js"></script>
+</head>
+<body>
+
+  <!-- ================= Header ================= -->
+  <header class="top">
+    <div class="top-inner">
+      <!-- The title is set like a New York street name sign -->
+      <div class="sign-post">
+        <div class="sign">
+          <h1>Urban Mobility <span>Data Explorer</span></h1>
+        </div>
+        <p class="sign-tab" id="subtitle">NYC taxi trips, Jan to Jun 2016</p>
+      </div>
+
+      <div class="top-actions">
+        <span class="top-count"><strong id="top-count">-</strong> clean trips</span>
+        <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch to dark mode">
+          <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>
+          <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6"/></svg>
+          <span id="theme-label">Dark</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="layout">
+
+    <!-- ================= Filters (left column) ================= -->
+    <aside class="filters" aria-label="Filters">
+      <div class="filters-head">
+        <h2>Filter trips</h2>
+        <span class="filter-count" id="filter-count" hidden></span>
+      </div>
+
+      <form id="filter-form">
+        <fieldset class="group dates">
+          <legend>Date</legend>
+          <label>From <input type="date" name="start_date" id="start_date"></label>
+          <label>To <input type="date" name="end_date" id="end_date"></label>
+        </fieldset>
+
+        <fieldset class="group pair">
+          <legend>Pickup hour</legend>
+          <label>From <select name="hour_from" id="hour_from"></select></label>
+          <label>To <select name="hour_to" id="hour_to"></select></label>
+        </fieldset>
+
+        <div class="group">
+          <label class="field-label" for="weekday">Day of the week</label>
+          <select name="weekday" id="weekday"><option value="">Every day</option></select>
+        </div>
+
+        <!-- Area pickers: the real <select> is hidden, the coloured list below controls it -->
+        <div class="group zone-field">
+          <span class="field-label" id="pickup-label">Pickup area</span>
+          <select name="pickup_zone" id="pickup_zone" class="visually-hidden" tabindex="-1" aria-hidden="true">
+            <option value="">Anywhere</option>
+          </select>
+        </div>
+        <div class="group zone-field">
+          <span class="field-label" id="dropoff-label">Dropoff area</span>
+          <select name="dropoff_zone" id="dropoff_zone" class="visually-hidden" tabindex="-1" aria-hidden="true">
+            <option value="">Anywhere</option>
+          </select>
+        </div>
+
+        <fieldset class="group pair">
+          <legend>Distance (km)</legend>
+          <label>Min <input type="number" name="min_distance" min="0" step="0.5" placeholder="0"></label>
+          <label>Max <input type="number" name="max_distance" min="0" step="0.5" placeholder="Any"></label>
+        </fieldset>
+
+        <fieldset class="group pair">
+          <legend>Duration (minutes)</legend>
+          <label>Min <input type="number" name="min_duration" min="0" step="1" placeholder="0"></label>
+          <label>Max <input type="number" name="max_duration" min="0" step="1" placeholder="Any"></label>
+        </fieldset>
+
+        <fieldset class="group pair">
+          <legend>Passengers and vendor</legend>
+          <label>Passengers
+            <select name="passengers">
+              <option value="">Any</option>
+              <option>1</option><option>2</option><option>3</option>
+              <option>4</option><option>5</option><option>6</option>
+            </select>
+          </label>
+          <label>Vendor
+            <select name="vendor" id="vendor"><option value="">Both</option></select>
+          </label>
+        </fieldset>
+
+        <div class="buttons">
+          <button type="submit" class="primary">Apply filters</button>
+          <button type="button" class="ghost" id="clear-filters">Clear all</button>
+        </div>
+      </form>
+    </aside>
+
+    <!-- ================= Main content ================= -->
+    <main>
+
+      <section class="kpis" aria-label="Summary">
+        <div class="kpi">
+          <span class="kpi-value" id="kpi-trips">-</span><span class="kpi-label">Trips</span>
+        </div>
+        <div class="kpi">
+          <span class="kpi-value" id="kpi-duration">-</span><span class="kpi-label">Average minutes</span>
+        </div>
+        <div class="kpi">
+          <span class="kpi-value" id="kpi-distance">-</span><span class="kpi-label">Average km</span>
+        </div>
+        <div class="kpi">
+          <span class="kpi-value" id="kpi-speed">-</span><span class="kpi-label">Average km/h</span>
+        </div>
+        <div class="kpi">
+          <span class="kpi-value" id="kpi-passengers">-</span><span class="kpi-label">Passengers per trip</span>
+        </div>
+      </section>
+
+      <!-- Tabs -->
+      <nav class="tabs" role="tablist" aria-label="Dashboard sections">
+        <button type="button" role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true">Overview</button>
+        <button type="button" role="tab" id="tab-time" aria-controls="panel-time" aria-selected="false" tabindex="-1">Time patterns</button>
+        <button type="button" role="tab" id="tab-routes" aria-controls="panel-routes" aria-selected="false" tabindex="-1">Routes</button>
+        <button type="button" role="tab" id="tab-trips" aria-controls="panel-trips" aria-selected="false" tabindex="-1">Trips</button>
+        <button type="button" role="tab" id="tab-quality" aria-controls="panel-quality" aria-selected="false" tabindex="-1">Data quality</button>
+      </nav>
+
+      <!-- ===== Overview ===== -->
+      <section class="tab-panel" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview">
+        <div class="overview">
+          <div class="panel insights" aria-live="polite">
+            <h2>What these trips show</h2>
+            <ul id="insights"><li><span class="figure-text">Loading the data...</span></li></ul>
+
+            <h3>Pickups by area</h3>
+            <ul class="area-shares" id="area-shares"></ul>
+          </div>
+
+          <div class="panel map-panel">
+            <div class="panel-head">
+              <h2>Where trips start</h2>
+              <p>Each square is a block about 200 m wide. Brighter means more pickups. Hover to read the count.</p>
+            </div>
+            <div class="map-wrap">
+              <canvas id="map" width="700" height="840" aria-label="Map of pickup density"></canvas>
+              <div id="map-tip" class="map-tip" hidden></div>
+            </div>
+            <div class="map-scale"><span>Fewer pickups</span><span class="map-scale-bar"></span><span>More</span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== Time patterns ===== -->
+      <section class="tab-panel" id="panel-time" role="tabpanel" aria-labelledby="tab-time" hidden>
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-head"><h2 id="hourly-title">Trips per hour of the day</h2></div>
+            <div class="chart-box"><canvas id="chart-trips"></canvas></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h2 id="speed-title">Average speed by hour</h2></div>
+            <div class="chart-box"><canvas id="chart-speed"></canvas></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2 id="heatmap-title">The week at a glance</h2>
+            <div class="toggle" role="group" aria-label="Heatmap measure">
+              <button type="button" class="on" data-measure="trips">Trips</button>
+              <button type="button" data-measure="avg_speed_kmh">Average speed</button>
+            </div>
+          </div>
+          <div class="heatmap-wrap"><table id="heatmap" class="heatmap"></table></div>
+          <div class="scale"><span id="scale-low"></span><span class="scale-bar"></span><span id="scale-high"></span></div>
+        </div>
+      </section>
+
+      <!-- ===== Routes ===== -->
+      <section class="tab-panel" id="panel-routes" role="tabpanel" aria-labelledby="tab-routes" hidden>
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Busiest routes between areas</h2>
+            <p>Click a route to filter the dashboard and open its trips.</p>
+          </div>
+          <div class="routes-wrap">
+            <table class="routes" id="routes">
+              <thead><tr><th>Route</th><th>Trips</th><th>Share of trips</th><th>Avg min</th><th>Avg km/h</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>How far people ride</h2>
+            <p>Straight-line distance between pickup and dropoff, in km.</p>
+          </div>
+          <div class="chart-box"><canvas id="chart-distance"></canvas></div>
+        </div>
+      </section>
+
+      <!-- ===== Trips ===== -->
+      <section class="tab-panel" id="panel-trips" role="tabpanel" aria-labelledby="tab-trips" hidden>
+        <div class="panel" id="trips-panel">
+          <div class="panel-head">
+            <h2>Trips</h2>
+            <p id="table-info">Click a column to sort. Click a trip for its details.</p>
+          </div>
+          <div class="table-wrap">
+            <table class="trips" id="trips">
+              <thead>
+                <tr>
+                  <th><button type="button" data-sort="pickup_datetime">Pickup time</button></th>
+                  <th>From</th>
+                  <th>To</th>
+                  <th><button type="button" data-sort="passenger_count">Passengers</button></th>
+                  <th><button type="button" data-sort="distance_km">Distance (km)</button></th>
+                  <th><button type="button" data-sort="trip_duration_s">Duration (min)</button></th>
+                  <th><button type="button" data-sort="speed_kmh">Speed (km/h)</button></th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="pager">
+            <button type="button" id="prev">Previous</button>
+            <span id="page-info"></span>
+            <button type="button" id="next">Next</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== Data quality ===== -->
+      <section class="tab-panel" id="panel-quality" role="tabpanel" aria-labelledby="tab-quality" hidden>
+        <div class="panel">
+          <div class="panel-head">
+            <h2>What the cleaning removed</h2>
+            <p id="cleaning-info"></p>
+          </div>
+          <table class="routes cleaning" id="cleaning">
+            <thead><tr><th>Reason</th><th>Records</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+
+        <div class="panel" id="outliers-panel">
+          <div class="panel-head">
+            <h2 id="outliers-title">Unusual speeds</h2>
+            <p>Trips kept by the cleaning, but far outside the normal speed range for the current filters. A speed is unusual when it is more than 1.5 times the interquartile range below the 25th percentile or above the 75th percentile.</p>
+          </div>
+          <dl class="stats" id="outlier-stats"></dl>
+          <h3 class="sub-head">Fastest unusual trips</h3>
+          <table class="routes" id="outliers">
+            <thead><tr><th>Pickup time</th><th>Route</th><th>Speed (km/h)</th></tr></thead>
+            <tbody><tr><td colspan="3">Loading...</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Trip detail view -->
+  <dialog id="detail">
+    <div class="detail-head">
+      <h2 id="detail-title">Trip</h2>
+      <button type="button" id="detail-close" aria-label="Close">Close</button>
+    </div>
+    <div class="detail-route" id="detail-route"></div>
+    <dl id="detail-body"></dl>
+    <p><a id="detail-map" target="_blank" rel="noopener">Open the route on OpenStreetMap</a></p>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>
