@@ -9,6 +9,7 @@
 # and database/load_data.py):
 #     python backend/app.py
 # Then open http://127.0.0.1:5000 in a browser.
+# Other devices on the same Wi-Fi can use the address the server prints when it starts.
 #
 # Every endpoint accepts the same filters in the URL, for example:
 #     /api/summary?start_date=2016-03-01&end_date=2016-03-31&pickup_zone=6
@@ -415,6 +416,19 @@ WARM_UP = [
 ]
 
 
+def network_address():
+    """This computer's address on the local network, so other devices can open the dashboard."""
+    import socket
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))      # nothing is sent; this only picks the Wi-Fi address
+        address = s.getsockname()[0]
+        s.close()
+        return address
+    except OSError:
+        return "your-ip-address"
+
+
 def warm_up():
     client = app.test_client()
     for url in WARM_UP:
@@ -430,10 +444,11 @@ if __name__ == "__main__":
     else:
         threading.Thread(target=warm_up, daemon=True).start()
         print("Open http://127.0.0.1:5000 in your browser (press Ctrl + C to stop)")
+        print("Other devices on the same Wi-Fi: http://" + network_address() + ":5000")
         # ---- Speed 5: Waitress, a real server that handles many requests at once ----
         try:
             from waitress import serve
-            serve(app, host="127.0.0.1", port=5000, threads=8)
+            serve(app, host="0.0.0.0", port=5000, threads=8)
         except ImportError:
             print("Waitress is not installed, using the Flask test server instead.")
-            app.run(host="127.0.0.1", port=5000, debug=False, threaded=True)
+            app.run(host="0.0.0.0", port=5000, debug=False, threaded=True)
